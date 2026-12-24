@@ -11,6 +11,8 @@ import io
 import re
 from xml.etree import ElementTree
 
+from defusedxml import DefusedXmlException
+from defusedxml.ElementTree import fromstring
 from PIL import Image, ImageCms, ImageOps, ImageSequence
 
 # What is stored. Input may be larger, since a raster shrinks on the way in.
@@ -130,11 +132,11 @@ def _clean_svg(data: bytes) -> bytes:
     """Keep the drawing only: no comment, metadata, description or editor attribute."""
     if len(data) > MAX_MEDIA_BYTES:
         raise ValueError("SVG media exceeds 1 MB")
-    if b"<!ENTITY" in data:
-        raise ValueError("SVG media cannot declare entities")
     try:
         # The parser already drops comments, processing instructions and the DOCTYPE.
-        root = ElementTree.fromstring(data)
+        root = fromstring(data)
+    except DefusedXmlException:
+        raise ValueError("SVG media cannot declare entities") from None
     except ElementTree.ParseError as exc:
         raise ValueError("media is not a readable SVG") from exc
     if root.tag != f"{{{SVG_NS}}}svg":
