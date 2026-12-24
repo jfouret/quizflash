@@ -23,6 +23,8 @@ def explain_card(
     `TeacherError` when the model call fails; callers map those to their own errors.
     """
     card, deck = crud.get_trainable_card(session, user, card_id)
+    if card.teacher_off:
+        raise crud.PermissionDeniedError("The teacher is off for this card")
     settings = crud.get_settings(session, user)
     log = crud.get_last_answer_log(session, user, card_id)
     scale = grading.normalize(deck.grading_scale)
@@ -30,7 +32,7 @@ def explain_card(
     result = teacher.explain(
         deck_context=deck.context,
         card_context=card.context,
-        question=card.question,
+        question=card.prompt_text,
         expected_answer=card.answer,
         user_answer=log.answer_text if log else "",
         is_correct=log.is_correct if log else None,

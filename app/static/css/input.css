@@ -461,6 +461,11 @@
   .study-actions #submit { margin-left: auto; }
   #feedback { font-size: 1rem; }
   .answer-box { padding: 0.75rem 1rem; border-radius: var(--radius-md); background: var(--color-ok-soft); color: var(--color-ok); font-weight: 600; }
+  .card-media { display: block; max-width: 100%; max-height: 20rem; margin: 0.6rem auto; border-radius: var(--radius-md); }
+  .choices { display: grid; gap: 0.4rem; margin: 0.4rem 0 0.8rem; }
+  .choice { display: flex; gap: 0.6rem; align-items: center; margin: 0; padding: 0.6rem 0.8rem; border: 1px solid var(--color-line); border-radius: var(--radius-md); cursor: pointer; overflow-wrap: anywhere; }
+  .choice input { flex: none; margin: 0; }
+  .choice:has(input:checked) { border-color: var(--color-accent); background: var(--color-accent-soft); }
   .answer-box.wrong { background: var(--color-danger-soft); color: var(--color-danger); }
   #result h3 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--color-ink-muted); margin: 1.35rem 0 0.4rem; }
   #teacher-wrap { border-top: 1px solid var(--color-line); margin-top: 1.35rem; }

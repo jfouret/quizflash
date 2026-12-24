@@ -1,8 +1,8 @@
 import os
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Form, Query, Request
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from app import __version__, auth, crud, grading
@@ -16,6 +16,7 @@ from app.agents import (
 )
 from app.dependencies import AdminUser, AuthConfigDep, CurrentUser, SessionDep
 from app.history import history_page
+from app.media import MAX_INPUT_BYTES, encode
 from app.schemas import (
     AgentConfigUpdate,
     AppSettingsUpdate,
@@ -179,17 +180,49 @@ def copy_deck_form(deck_id: int, session: SessionDep, user: CurrentUser) -> Redi
     return RedirectResponse(_deck_page(copy.id, "deck-copied"), status_code=303)
 
 
+def _card_extras(
+    choices: Annotated[str, Form()] = "",
+    show_count: Annotated[bool, Form()] = False,
+    shuffle: Annotated[bool, Form()] = False,
+    teacher_off: Annotated[bool, Form()] = False,
+    media_alt: Annotated[str, Form()] = "",
+    remove_media: Annotated[bool, Form()] = False,
+    media_file: Annotated[UploadFile | None, File()] = None,
+) -> dict[str, Any]:
+    """The choice and image fields of the card forms, as card schema arguments."""
+    lines = [line.strip() for line in choices.splitlines() if line.strip()]
+    extras: dict[str, Any] = {
+        "choices": [
+            {"text": line.removeprefix("*").strip(), "correct": line.startswith("*")}
+            for line in lines
+        ],
+        "show_count": show_count,
+        "shuffle": shuffle,
+        "teacher_off": teacher_off,
+        "media_alt": media_alt,
+    }
+    content = media_file.file.read(MAX_INPUT_BYTES + 1) if media_file else b""
+    if content:
+        if len(content) > MAX_INPUT_BYTES:
+            raise ValueError("media exceeds 10 MB")
+        extras["media"] = encode(content)
+    elif remove_media:
+        extras["media"] = ""
+    return extras
+
+
 @router.post("/decks/{deck_id}/cards")
 def create_card_form(
     deck_id: int,
     session: SessionDep,
     user: CurrentUser,
     question: Annotated[str, Form()],
-    answer: Annotated[str, Form()],
+    answer: Annotated[str, Form()] = "",
     details: Annotated[str, Form()] = "",
     context: Annotated[str, Form()] = "",
     expected_time_s: Annotated[str, Form()] = "",
     tags: Annotated[str, Form()] = "",
+    extras: Annotated[dict[str, Any], Depends(_card_extras)] = None,  # type: ignore[assignment]
 ) -> RedirectResponse:
     crud.create_card(
         session,
@@ -202,6 +235,7 @@ def create_card_form(
             context=context,
             expected_time_s=int(expected_time_s) if expected_time_s.strip() else None,
             tags=[tag.strip() for tag in tags.split(",") if tag.strip()],
+            **extras,
         ),
     )
     return RedirectResponse(_deck_page(deck_id, "card-created"), status_code=303)
@@ -225,11 +259,12 @@ def update_card_form(
     user: CurrentUser,
     deck_id: Annotated[int, Form()],
     question: Annotated[str, Form()],
-    answer: Annotated[str, Form()],
+    answer: Annotated[str, Form()] = "",
     details: Annotated[str, Form()] = "",
     context: Annotated[str, Form()] = "",
     expected_time_s: Annotated[str, Form()] = "",
     tags: Annotated[str, Form()] = "",
+    extras: Annotated[dict[str, Any], Depends(_card_extras)] = None,  # type: ignore[assignment]
 ) -> RedirectResponse:
     crud.update_card(
         session,
@@ -237,11 +272,13 @@ def update_card_form(
         card_id,
         CardUpdate(
             question=question,
-            answer=answer,
             details=details,
             context=context,
             expected_time_s=int(expected_time_s) if expected_time_s.strip() else None,
             tags=[tag.strip() for tag in tags.split(",") if tag.strip()],
+            # An empty answer means "unchanged": choice cards derive theirs.
+            **({"answer": answer} if answer else {}),
+            **extras,
         ),
     )
     return RedirectResponse(_deck_page(deck_id, "card-saved"), status_code=303)

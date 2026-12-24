@@ -50,6 +50,7 @@ def _resource_calls(v: Victim) -> dict[tuple[str, str], Call]:
             "POST", "/api/cards", json={"deck_id": v.deck, "question": "Q", "answer": "A"}
         ),
         ("GET", "/api/cards/{card_id}"): Call("GET", f"/api/cards/{v.card}"),
+        ("GET", "/api/cards/{card_id}/media"): Call("GET", f"/api/cards/{v.card}/media"),
         ("PATCH", "/api/cards/{card_id}"): Call(
             "PATCH", f"/api/cards/{v.card}", json={"answer": "pwned"}
         ),

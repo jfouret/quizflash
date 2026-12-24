@@ -83,8 +83,10 @@
     <h2 id="question" class="pre"></h2>
     <button id="speak-question" type="button" class="sm secondary outlined icon-btn" data-icon="play" data-active-icon="pause" data-label="Play the question" data-active-label="Pause the question" aria-label="Play the question" title="Play the question" {% if not settings.tts_enabled %}hidden{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#play"></use></svg></button>
   </div>
+  <img id="card-media" class="card-media" alt="" hidden>
   <div id="card-tags" class="card-tags" hidden></div>
-  <label for="answer-input">Your answer</label>
+  <fieldset id="choices" hidden><legend id="choices-legend"></legend><div id="choice-list" class="choices"></div></fieldset>
+  <label id="answer-label" for="answer-input">Your answer</label>
   <textarea id="answer-input" rows="3" placeholder="Type your answer{{ ' or record it' if voice_allowed }}…"></textarea>
   <div class="study-actions">
     <button id="record" type="button" class="secondary icon-btn" data-icon="mic" data-active-icon="stop" data-label="Record voice" data-active-label="Stop recording" aria-label="Record voice" title="Record voice" {% if not voice_allowed %}hidden{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#mic"></use></svg></button>
@@ -103,6 +105,7 @@
     </div>
     <button id="speak-review-question" type="button" class="sm secondary outlined icon-btn" data-icon="play" data-active-icon="pause" data-label="Play the question" data-active-label="Pause the question" aria-label="Play the question" title="Play the question" {% if not settings.tts_enabled %}hidden{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#play"></use></svg></button>
   </div>
+  <img id="review-media" class="card-media" alt="" hidden>
   <p id="final-rating" class="verdict" role="status"></p>
   <div id="feedback" class="md"></div>
   <p id="judge-info" class="muted"></p>
@@ -144,7 +147,7 @@
   <span id="speech-time" class="muted" aria-hidden="true">0:00</span>
   <button id="stop-speech" type="button" class="sm secondary outlined icon-btn" aria-label="Stop the audio" title="Stop the audio"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#stop"></use></svg></button>
 </div>
-<p class="shortcuts muted"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> submit · <kbd>Enter</kbd> next / stop recording · <kbd>0</kbd>–<kbd>9</kbd> rating · <kbd>Space</kbd> pause audio</p>
+<p class="shortcuts muted"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> submit · <kbd>Enter</kbd> next / stop recording · <kbd>1</kbd>–<kbd>9</kbd> choose · <kbd>0</kbd>–<kbd>9</kbd> rating · <kbd>Space</kbd> pause audio</p>
 {% endblock %}
 {% block scripts %}
 <div id="study-config" hidden

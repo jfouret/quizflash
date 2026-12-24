@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Column, UniqueConstraint
+from sqlalchemy import JSON, Column, Text, UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -94,8 +94,32 @@ class Card(SQLModel, table=True):
     details: str = ""
     context: str = ""
     expected_time_s: int | None = None
+    # [{"text": str, "correct": bool}]; empty for a free-text card.
+    choices: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
+    show_count: bool = False
+    shuffle: bool = False
+    teacher_off: bool = False
+    has_media: bool = False
+    media_alt: str = ""
     created_at: datetime = Field(default_factory=utc_now)
     tags: list[Tag] = Relationship(link_model=CardTag)
+
+    @property
+    def prompt_text(self) -> str:
+        """The question as the judge and the teacher read it."""
+        parts = [self.question]
+        if self.has_media and self.media_alt:
+            parts.append(f"Image on the card: {self.media_alt}")
+        if self.choices:
+            parts.append("Choices:\n" + "\n".join(f"- {c['text']}" for c in self.choices))
+        return "\n\n".join(parts)
+
+
+class CardMedia(SQLModel, table=True):
+    """Kept out of `card` so that listing a queue does not load every image."""
+
+    card_id: int = Field(foreign_key="card.id", primary_key=True)
+    data: str = Field(sa_column=Column(Text, nullable=False))
 
 
 class CardState(SQLModel, table=True):

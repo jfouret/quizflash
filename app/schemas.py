@@ -1,15 +1,18 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.grading import DEFAULT_LABELS, DEFAULT_MAX, MAX_MAX
+from app.media import MAX_INPUT_CHARS, clean
 
 # Bounds on free text: the database is user-writable and LLM calls are billed per token.
 MAX_TEXT = 10_000
 MAX_ANSWER = 20_000
 MAX_TAG = 50
 MAX_TAGS = 50
+MAX_CHOICE = 500
+MAX_CHOICES = 9  # one per digit key
 TAG = Annotated[str, Field(min_length=1, max_length=MAX_TAG)]
 
 EvalMode = Literal["ai_preselect", "ai_assess"]
@@ -97,14 +100,62 @@ class PublicDeckRead(DeckRead):
     following: bool
 
 
+class Choice(BaseModel):
+    text: str = Field(min_length=1, max_length=MAX_CHOICE)
+    correct: bool = False
+
+    @field_validator("text")
+    @classmethod
+    def _one_line(cls, text: str) -> str:
+        text = " ".join(text.split())
+        if not text:
+            raise ValueError("choices cannot be empty")
+        return text
+
+
+def _check_choices(choices: list[Choice] | None) -> list[Choice] | None:
+    if not choices:
+        return choices
+    if len(choices) < 2:
+        raise ValueError("a multiple-choice card needs at least 2 choices")
+    if len({choice.text.casefold() for choice in choices}) != len(choices):
+        raise ValueError("choices must be different from each other")
+    if not any(choice.correct for choice in choices):
+        raise ValueError("at least one choice must be correct")
+    return choices
+
+
+def _check_media(media: str | None) -> str | None:
+    # What the validator returns is what gets stored.
+    return clean(media) if media else media
+
+
 class CardCreate(BaseModel):
     deck_id: int
     question: str = Field(min_length=1, max_length=MAX_TEXT)
-    answer: str = Field(min_length=1, max_length=MAX_TEXT)
+    # Required for a free-text card, derived from the correct choices otherwise.
+    answer: str = Field(default="", max_length=MAX_TEXT)
     details: str = Field(default="", max_length=MAX_TEXT)
     context: str = Field(default="", max_length=MAX_TEXT)
     expected_time_s: int | None = Field(default=None, ge=1)
     tags: list[TAG] = Field(default_factory=list, max_length=MAX_TAGS)
+    choices: list[Choice] = Field(default_factory=list, max_length=MAX_CHOICES)
+    show_count: bool = False
+    shuffle: bool = False
+    teacher_off: bool = False
+    media: str = Field(default="", max_length=MAX_INPUT_CHARS)
+    media_alt: str = Field(default="", max_length=MAX_TEXT)
+
+    _choices = field_validator("choices")(_check_choices)
+    _media = field_validator("media")(_check_media)
+
+    @model_validator(mode="after")
+    def _fill_answer(self) -> "CardCreate":
+        if self.choices:
+            self.answer = "\n".join(c.text for c in self.choices if c.correct)
+        elif not self.answer:
+            raise ValueError("answer is required")
+        return self
 
 
 class CardUpdate(BaseModel):
@@ -115,6 +166,17 @@ class CardUpdate(BaseModel):
     context: str | None = Field(default=None, max_length=MAX_TEXT)
     expected_time_s: int | None = Field(default=None, ge=1)
     tags: list[TAG] | None = Field(default=None, max_length=MAX_TAGS)
+    # [] turns the card back into free text, which then needs an `answer`.
+    choices: list[Choice] | None = Field(default=None, max_length=MAX_CHOICES)
+    show_count: bool | None = None
+    shuffle: bool | None = None
+    teacher_off: bool | None = None
+    # "" removes the image.
+    media: str | None = Field(default=None, max_length=MAX_INPUT_CHARS)
+    media_alt: str | None = Field(default=None, max_length=MAX_TEXT)
+
+    _choices = field_validator("choices")(_check_choices)
+    _media = field_validator("media")(_check_media)
 
 
 class CardRead(BaseModel):
@@ -129,6 +191,13 @@ class CardRead(BaseModel):
     expected_time_s: int | None
     created_at: datetime
     tags: list[TagRead]
+    choices: list[Choice]
+    show_count: bool
+    shuffle: bool
+    teacher_off: bool
+    # The image itself is served by GET /api/cards/{id}/media.
+    has_media: bool
+    media_alt: str
 
 
 class DueCard(BaseModel):
@@ -195,6 +264,8 @@ class AnswerRequest(BaseModel):
     fallback_token: str | None = None
     rating: int | None = Field(default=None, ge=0, le=MAX_MAX)
     is_correct: bool | None = None
+    # Multiple-choice cards: indices into the card's choices, in written order.
+    selected: list[int] = Field(default_factory=list, max_length=MAX_CHOICES)
     judge_feedback: str = Field(default="", max_length=MAX_TEXT)
     judge_model: str = Field(default="", max_length=200)
 
@@ -202,6 +273,11 @@ class AnswerRequest(BaseModel):
 class ExplainRequest(BaseModel):
     card_id: int
     log_id: int | None = None
+
+
+class SpeakQuestionRequest(ExplainRequest):
+    # The order the choices are shown in, when they are shuffled.
+    order: list[int] | None = Field(default=None, max_length=MAX_CHOICES)
 
 
 class SpeakTextRequest(BaseModel):
@@ -256,6 +332,8 @@ class HistoryItem(BaseModel):
     deck_id: int
     deck_name: str
     question: str
+    has_media: bool
+    media_alt: str
     answer: str
     answer_text: str
     input_method: str

@@ -78,6 +78,12 @@
   var speechSeek = document.getElementById('speech-seek');
   var speechTime = document.getElementById('speech-time');
   var reviewQuestionEl = document.getElementById('review-question');
+  var cardMediaEl = document.getElementById('card-media');
+  var reviewMediaEl = document.getElementById('review-media');
+  var choicesEl = document.getElementById('choices');
+  var choicesLegendEl = document.getElementById('choices-legend');
+  var choiceListEl = document.getElementById('choice-list');
+  var answerLabelEl = document.getElementById('answer-label');
 
   // Autofocus is for whoever types on a physical keyboard. On a touch device the
   // focus call raises the on-screen keyboard, which then hides the question at every
@@ -94,7 +100,74 @@
   );
 
   function focusAnswer() {
-    if (!touchInput) answerInput.focus();
+    if (!touchInput && !choiceCard()) answerInput.focus();
+  }
+
+  function choiceCard() {
+    return Boolean(current && current.card.choices.length);
+  }
+
+  // Drawn once per presentation, so the screen and the spoken question agree.
+  function choiceOrder(due) {
+    if (due.order) return due.order;
+    var order = due.card.choices.map(function (choice, index) { return index; });
+    if (due.card.shuffle) {
+      for (var i = order.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1));
+        var swap = order[i];
+        order[i] = order[j];
+        order[j] = swap;
+      }
+    }
+    due.order = order;
+    return order;
+  }
+
+  function correctCount(card) {
+    return card.choices.filter(function (choice) { return choice.correct; }).length;
+  }
+
+  function showMedia(img, card) {
+    img.hidden = !card.has_media;
+    if (!card.has_media) {
+      img.removeAttribute('src');
+      return;
+    }
+    img.alt = card.media_alt || 'Card image';
+    img.src = '/api/cards/' + card.id + '/media';
+  }
+
+  // The question, its image, and either the choices or the text and voice inputs.
+  function renderQuestion() {
+    var card = current.card;
+    var choice = choiceCard();
+    questionEl.textContent = card.question;
+    showMedia(cardMediaEl, card);
+    answerLabelEl.hidden = choice;
+    answerInput.hidden = choice;
+    recordButton.hidden = choice || !voiceAllowed;
+    textModeButton.hidden = choice || !voiceAllowed;
+    choicesEl.hidden = !choice;
+    choiceListEl.textContent = '';
+    if (!choice) return;
+    var count = correctCount(card);
+    var type = card.show_count && count === 1 ? 'radio' : 'checkbox';
+    choicesLegendEl.textContent = card.show_count ? 'Select ' + count : 'Select all that apply';
+    choiceListEl.innerHTML = choiceOrder(current).map(function (index, position) {
+      return '<label class="choice"><input type="' + type + '" name="choice" value="' + index +
+        '"> <kbd>' + (position + 1) + '</kbd> <span>' + escapeHtml(card.choices[index].text) + '</span></label>';
+    }).join('');
+  }
+
+  function selectedChoices() {
+    return Array.prototype.map.call(choiceListEl.querySelectorAll('input:checked'), function (input) {
+      return Number(input.value);
+    }).sort(function (a, b) { return a - b; });
+  }
+
+  function showReviewQuestion(card) {
+    reviewQuestionEl.textContent = card.question;
+    showMedia(reviewMediaEl, card);
   }
 
   var current = null;
@@ -650,14 +723,16 @@
     return null;
   }
 
-  async function fetchQuestionAudio(cardId) {
-    if (!cardId) return '';
+  async function fetchQuestionAudio(due) {
+    if (!due) return '';
+    var body = {card_id: due.card.id};
+    if (due.card.choices.length) body.order = choiceOrder(due);
     try {
       var response = await fetch('/api/study/speak-question', {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
         credentials: 'same-origin',
-        body: JSON.stringify({card_id: cardId})
+        body: JSON.stringify(body)
       });
       if (!response.ok) return '';
       var blob = await response.blob();
@@ -670,7 +745,7 @@
 
   function prefetchQuestion(record) {
     if (!record || record.questionAudioUrl || record.questionAudioPromise) return;
-    record.questionAudioPromise = fetchQuestionAudio(record.card.card.id).then(function (url) {
+    record.questionAudioPromise = fetchQuestionAudio(record.card).then(function (url) {
       record.questionAudioUrl = url || '';
       return url;
     });
@@ -687,7 +762,7 @@
     spokenAudio = audio;
     audio.addEventListener('timeupdate', syncSeek);
     audio.addEventListener('loadedmetadata', syncSeek);
-    if (textEl) startReadAlong(audio, textEl, textEl === teacherExplanationEl ? teacherVocal : questionVocal);
+    if (textEl) startReadAlong(audio, textEl, textEl === teacherExplanationEl ? teacherVocal : questionVocal || choiceCard());
     speakingButton = button || null;
     setControlState(speakingButton, true);
     void keepAwake();
@@ -715,8 +790,7 @@
     var url = holder.questionAudioUrl;
     if (!url && holder.questionAudioPromise) url = await holder.questionAudioPromise;
     if (!url) {
-      var cardId = holder.card.card ? holder.card.card.id : holder.card.id;
-      url = await fetchQuestionAudio(cardId);
+      url = await fetchQuestionAudio(holder.card.card ? holder.card : holder);
       if (url) holder.questionAudioUrl = url;
     }
     return url || '';
@@ -1032,7 +1106,7 @@
         setStatus('Queue empty.');
         return;
       }
-      questionEl.textContent = current.card.question;
+      renderQuestion();
       cardStateEl.textContent = current.is_new ? 'New card' : 'Review · due ' + formatDate(current.due);
       renderActiveTags();
       studyEl.hidden = false;
@@ -1046,7 +1120,7 @@
   }
 
   function makePayload() {
-    return {
+    var payload = {
       card_id: current.card.id,
       answer_text: answerInput.value,
       input_method: inputMethod,
@@ -1054,6 +1128,13 @@
       stt_duration_ms: sttDuration,
       audio_duration_ms: audioDuration
     };
+    if (choiceCard()) {
+      payload.selected = selectedChoices();
+      payload.answer_text = payload.selected.map(function (index) {
+        return current.card.choices[index].text;
+      }).join('\n');
+    }
+    return payload;
   }
 
   function renderYourAnswer(text, isCorrect) {
@@ -1072,7 +1153,7 @@
   }
 
   function showCardContext() {
-    reviewQuestionEl.textContent = current.card.question;
+    showReviewQuestion(current.card);
     expectedAnswerEl.textContent = current.card.answer;
     detailsEl.textContent = current.card.details;
     detailsWrap.hidden = !current.card.details;
@@ -1119,8 +1200,8 @@
   }
 
   function showTeacher() {
-    teacherWrap.hidden = false;
-    if (teacherEnabled) void fetchExplanation();
+    teacherWrap.hidden = current.card.teacher_off;
+    if (teacherEnabled && !current.card.teacher_off) void fetchExplanation();
   }
 
   // A stand-in for a spectrum: the clip cannot be routed through Web Audio
@@ -1318,7 +1399,8 @@
     renderYourAnswer(answerText(lastPayload), result.is_correct);
     showFeedback(result);
     showTeacher();
-    judgeInfoEl.textContent = result.mode === 'self_fallback' ? 'Self fallback (judge failed)' : 'Judge: ' + result.judge_model;
+    judgeInfoEl.textContent = result.mode === 'self_fallback' ? 'Self fallback (judge failed)'
+      : result.mode === 'choice' ? 'Auto-graded' : 'Judge: ' + result.judge_model;
     setVerdict('rating ', result.rating, result.is_correct);
     finalRatingEl.textContent += ' · next due ' + formatDate(result.due);
     ratingControls.hidden = true;
@@ -1337,7 +1419,8 @@
     submitButton.disabled = true;
     recordButton.disabled = true;
     nextButton.disabled = true;
-    lastPayload = Object.assign(makePayload(), {preview: true});
+    // A choice card is graded by the server and saved at once: nothing to confirm.
+    lastPayload = Object.assign(makePayload(), {preview: !choiceCard()});
     setStatus('Judging answer…');
     try {
       var result = await api('/api/study/answer', {
@@ -1482,13 +1565,13 @@
     prepareAnswerCard();
     batch.pos = index;
     current = batch.records[index].card;
-    questionEl.textContent = current.card.question;
+    renderQuestion();
     cardStateEl.textContent = current.is_new ? 'New card' : 'Review · due ' + formatDate(current.due);
     renderActiveTags();
     studyEl.hidden = false;
     startedAt = Date.now();
     updateBatchProgress();
-    setStatus('Card ' + (index + 1) + ' of ' + batch.records.length + '. Record or type your answer.');
+    setStatus('Card ' + (index + 1) + ' of ' + batch.records.length + (choiceCard() ? '. Choose your answer.' : '. Record or type your answer.'));
     studyEl.classList.add('batch-in');
     setTimeout(function () { studyEl.classList.remove('batch-in'); }, 320);
     focusAnswer();
@@ -1590,7 +1673,7 @@
       record.status = 'error';
       return;
     }
-    if (teacherEnabled) {
+    if (teacherEnabled && !record.card.card.teacher_off) {
       try {
         var explained = await api('/api/study/explain', {
           method: 'POST',
@@ -1648,7 +1731,7 @@
 
   function showPendingReview(record, index) {
     currentLogId = null;
-    reviewQuestionEl.textContent = record.card.card.question;
+    showReviewQuestion(record.card.card);
     renderYourAnswer(answerText(record.payload), null);
     expectedAnswerEl.textContent = record.card.card.answer;
     detailsEl.textContent = record.card.card.details;
@@ -1656,10 +1739,10 @@
     feedbackEl.innerHTML = '';
     feedbackEl.hidden = true;
     judgeInfoEl.textContent = 'Preparing…';
-    teacherWrap.hidden = !teacherEnabled;
+    teacherWrap.hidden = !teacherEnabled || record.card.card.teacher_off;
     teacherBtn.disabled = true;
     teacherRegenBtn.disabled = true;
-    teacherExplanationEl.textContent = teacherEnabled ? 'Preparing explanation…' : '';
+    teacherExplanationEl.textContent = teacherEnabled && !record.card.card.teacher_off ? 'Preparing explanation…' : '';
     teacherInfoEl.textContent = '';
     ratingControls.hidden = true;
     confirmButton.hidden = true;
@@ -1702,6 +1785,10 @@
   }
 
   function renderReviewJudgeInfo(record) {
+    if (record.card.card.choices.length && !record.error) {
+      judgeInfoEl.textContent = 'Auto-graded';
+      return;
+    }
     if (record.manual) {
       judgeInfoEl.textContent = 'Automatic judging failed; rate this answer manually.';
       return;
@@ -1718,7 +1805,7 @@
   }
 
   function renderReviewTeacher(record) {
-    if (!teacherEnabled) {
+    if (!teacherEnabled || record.card.card.teacher_off) {
       teacherWrap.hidden = true;
       return;
     }
@@ -1747,7 +1834,7 @@
     detailsEl.textContent = record.card.card.details;
     detailsWrap.hidden = !record.card.card.details;
     currentLogId = record.saved ? record.saved.log_id : null;
-    reviewQuestionEl.textContent = record.card.card.question;
+    showReviewQuestion(record.card.card);
     var judgment = record.saved ? record.saved.is_correct
       : (record.preview ? record.preview.is_correct : null);
     renderYourAnswer(answerText(record.payload), judgment);
@@ -1906,7 +1993,8 @@
       toggleRecording();
       return;
     }
-    if (!answerInput.value.trim() && !window.confirm('Submit an empty answer? It is saved as wrong.')) {
+    var empty = choiceCard() ? !selectedChoices().length : !answerInput.value.trim();
+    if (empty && !window.confirm('Submit an empty answer? It is saved as wrong.')) {
       return;
     }
     if (batchEnabled && batch && batch.phase === 'answer') {
@@ -1945,7 +2033,7 @@
   }
 
   async function startRecording() {
-    if (startingRecording || recorder || !current || studyEl.hidden) return;
+    if (startingRecording || recorder || !current || studyEl.hidden || choiceCard()) return;
     // The microphone scope ends with the answer phase: nothing records in a review.
     if (inReviewPhase()) return;
     if (!navigator.mediaDevices || !window.MediaRecorder) {
@@ -2052,7 +2140,10 @@
   }
 
   function shortcutAction(event) {
-    if (event.key === 'Enter') {
+    if (!studyEl.hidden && choiceCard() && !submitButton.disabled && /^[1-9]$/.test(event.key)) {
+      var input = choiceListEl.querySelectorAll('input')[Number(event.key) - 1];
+      if (input) input.click();
+    } else if (event.key === 'Enter') {
       event.preventDefault();
       primaryAction();
     } else if (/^[0-9]$/.test(event.key) && !ratingControls.hidden) {
@@ -2081,8 +2172,11 @@
     var tag = event.target && event.target.tagName;
     // Enter on a focused button or link activates it; it is not the global shortcut.
     if (event.key === 'Enter' && (tag === 'BUTTON' || tag === 'A')) return;
-    var typing =
-      event.target === answerInput || tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA';
+    // A focused choice is not typing: Enter and digits still work, Space toggles it natively.
+    var choosing = event.target.name === 'choice';
+    if (choosing && event.key === ' ') return;
+    var typing = !choosing &&
+      (event.target === answerInput || tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA');
     if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
     shortcutAction(event);
   }
@@ -2117,6 +2211,13 @@
     else void nextCard();
   });
   answerInput.addEventListener('input', invalidateAssessment);
+  choiceListEl.addEventListener('change', function (event) {
+    var card = current.card;
+    if (card.show_count && selectedChoices().length > correctCount(card)) {
+      event.target.checked = false;
+      setStatus('Select only ' + correctCount(card) + '.');
+    }
+  });
   document.addEventListener('keydown', onKeydown);
   startButton.addEventListener('click', showReady);
   readyBeginBtn.addEventListener('click', startSession);
