@@ -4,6 +4,24 @@ All notable changes to QuizDeck are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.16.0] - 2026-12-24
+
+### Added
+
+- **Card images.** One PNG, JPEG, WebP, GIF or SVG image per card, shown with the question,
+  stored in the database. The API and MCP take a base64 data URI. Whatever the path, the
+  server downscales to 1600 px, re-encodes as WebP (SVG stays SVG) within 1 MB, and keeps no
+  metadata (EXIF, GPS position, comments, editor data). An optional description is the alt
+  text and is given to the judge and the teacher.
+- **Multiple-choice cards.** 2 to 9 choices, graded on the server without the AI judge (all
+  the right ones and nothing else earns the top rating, anything else 0). Per card: say how
+  many to select, shuffle, and turn the teacher off.
+
+### Fixed
+
+- The study page no longer fails when opened right after signing in: sign in, sign up and sign
+  out now load a full page, so the page gets the new session's CSRF token.
+
 ## [0.15.0] - 2026-11-21
 
 ### Added

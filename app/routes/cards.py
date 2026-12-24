@@ -2,6 +2,7 @@ from fastapi import APIRouter, Response, status
 
 from app import crud
 from app.dependencies import CurrentUser, SessionDep
+from app.media import decode
 from app.schemas import CardCreate, CardRead, CardUpdate
 
 router = APIRouter(prefix="/api/cards", tags=["cards"])
@@ -22,6 +23,14 @@ def create_card(data: CardCreate, session: SessionDep, user: CurrentUser) -> Car
 @router.get("/{card_id}", response_model=CardRead)
 def get_card(card_id: int, session: SessionDep, user: CurrentUser) -> CardRead:
     return CardRead.model_validate(crud.get_card(session, user, card_id))
+
+
+@router.get("/{card_id}/media")
+def card_media(card_id: int, session: SessionDep, user: CurrentUser) -> Response:
+    mime, data = decode(crud.get_card_media(session, user, card_id))
+    # An SVG opened as a page is a document: sandbox it so nothing in it can run.
+    policy = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+    return Response(data, media_type=mime, headers={"Content-Security-Policy": policy})
 
 
 @router.patch("/{card_id}", response_model=CardRead)

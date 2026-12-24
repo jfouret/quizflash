@@ -5,6 +5,7 @@ import json
 import pathlib
 import re
 
+import pytest
 from fastapi.testclient import TestClient
 
 STATIC = pathlib.Path(__file__).resolve().parent.parent / "app" / "static"
@@ -189,3 +190,19 @@ def test_app_is_installable(client: TestClient) -> None:
     assert worker.status_code == 200
     assert "javascript" in worker.headers["content-type"]
     assert client.get("/static/offline.html").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("template", "action"),
+    [
+        ("login.html", "/login"),
+        ("signup.html", "/signup"),
+        ("base.html", "/logout"),
+    ],
+)
+def test_session_changes_reload_the_whole_page(template: str, action: str) -> None:
+    """Boosted navigation swaps only the body, so the CSRF meta tag in <head> would be
+    missing or stale and the study script would stop on it."""
+    source = (STATIC.parent / "templates" / template).read_text()
+    form = re.search(rf'<form[^>]*action="{action}"[^>]*>', source)
+    assert form and 'hx-boost="false"' in form[0]

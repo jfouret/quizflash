@@ -14,6 +14,7 @@ from app.models import (
     AppSettings,
     AuthSession,
     Card,
+    CardMedia,
     CardState,
     CardTag,
     Deck,
@@ -175,6 +176,7 @@ def _delete_card(session: Session, card: Card) -> None:
     session.exec(delete(AnswerLog).where(col(AnswerLog.card_id) == card.id))
     session.exec(delete(CardTag).where(col(CardTag.card_id) == card.id))
     session.exec(delete(CardState).where(col(CardState.card_id) == card.id))
+    session.exec(delete(CardMedia).where(col(CardMedia.card_id) == card.id))
     session.flush()
     session.delete(card)
 
@@ -246,7 +248,7 @@ def copy_deck(session: Session, user: User, deck_id: int) -> Deck:
     if copy.id is None:
         raise RuntimeError("Deck ID was not generated")
     for card in session.exec(select(Card).where(Card.deck_id == deck_id).order_by(col(Card.id))):
-        _add_card(
+        twin = _add_card(
             session,
             user,
             copy,
@@ -258,8 +260,14 @@ def copy_deck(session: Session, user: User, deck_id: int) -> Deck:
                 context=card.context,
                 expected_time_s=card.expected_time_s,
                 tags=[tag.name for tag in card.tags],
+                choices=card.choices or [],
+                show_count=card.show_count,
+                shuffle=card.shuffle,
+                teacher_off=card.teacher_off,
+                media_alt=card.media_alt,
             ),
         )
+        _set_media(session, twin, _media_of(session, card))
     session.commit()
     session.refresh(copy)
     return copy
@@ -281,6 +289,26 @@ def _tags_by_name(session: Session, owner_id: int, names: list[str]) -> list[Tag
             session.flush()
         tags.append(tag)
     return tags
+
+
+def _media_of(session: Session, card: Card) -> str:
+    row = session.get(CardMedia, card.id) if card.has_media else None
+    return row.data if row else ""
+
+
+def _set_media(session: Session, card: Card, media: str) -> None:
+    session.exec(delete(CardMedia).where(col(CardMedia.card_id) == card.id))
+    if media and card.id is not None:
+        session.add(CardMedia(card_id=card.id, data=media))
+    card.has_media = bool(media)
+
+
+def get_card_media(session: Session, user: User, card_id: int) -> str:
+    """The card's image as a data URI, for whoever can read the card."""
+    media = _media_of(session, get_card(session, user, card_id))
+    if not media:
+        raise NotFoundError(f"Card {card_id} has no image")
+    return media
 
 
 def list_cards(
@@ -327,12 +355,14 @@ def _new_state(user_id: int, card_id: int, scheduler_name: str) -> CardState:
 
 
 def _add_card(session: Session, user: User, deck: Deck, data: CardCreate) -> Card:
-    card = Card(**data.model_dump(exclude={"tags"}))
+    card = Card(**data.model_dump(exclude={"tags", "media"}), has_media=bool(data.media))
     card.tags = _tags_by_name(session, uid(user), data.tags)
     session.add(card)
     session.flush()
     if card.id is None:
         raise RuntimeError("Card ID was not generated")
+    if data.media:
+        session.add(CardMedia(card_id=card.id, data=data.media))
     session.add(_new_state(uid(user), card.id, deck.scheduler))
     return card
 
@@ -348,7 +378,19 @@ def create_card(session: Session, user: User, data: CardCreate) -> Card:
 def update_card(session: Session, user: User, card_id: int, data: CardUpdate) -> Card:
     card = _writable_card(session, user, card_id)
     values = data.model_dump(exclude_unset=True)
-    for field in ("deck_id", "question", "answer", "details", "context"):
+    for field in (
+        "deck_id",
+        "question",
+        "answer",
+        "details",
+        "context",
+        "choices",
+        "show_count",
+        "shuffle",
+        "teacher_off",
+        "media",
+        "media_alt",
+    ):
         if field in values and values[field] is None:
             raise ValueError(f"{field} cannot be null")
     if "deck_id" in values:
@@ -358,8 +400,14 @@ def update_card(session: Session, user: User, card_id: int, data: CardUpdate) ->
         if raw_tags is None:
             raise ValueError("tags cannot be null")
         card.tags = _tags_by_name(session, uid(user), raw_tags)
+    if "media" in values:
+        _set_media(session, card, values.pop("media"))
+    if card.choices and values.get("choices") == [] and "answer" not in values:
+        raise ValueError("answer is required when the choices are removed")
     for key, value in values.items():
         setattr(card, key, value)
+    if card.choices:
+        card.answer = "\n".join(c["text"] for c in card.choices if c["correct"])
     session.add(card)
     session.commit()
     session.refresh(card)

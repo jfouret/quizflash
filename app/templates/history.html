@@ -44,6 +44,7 @@
   <dl>
     <dt>Deck</dt><dd>{{ item.deck_name }}</dd>
     <dt>Question</dt><dd class="pre">{{ item.question }}</dd>
+    {% if item.has_media %}<dt>Image</dt><dd><img class="card-media" src="/api/cards/{{ item.card_id }}/media" alt="{{ item.media_alt or 'Card image' }}" loading="lazy"></dd>{% endif %}
     <dt>Your answer</dt><dd class="pre">{{ item.answer_text or '—' }}</dd>
     <dt>Expected answer</dt><dd class="pre">{{ item.answer }}</dd>
     <dt>How</dt><dd class="muted">{{ item.input_method }} · {{ item.mode }}{% if item.judge_model %} · {{ item.judge_model }}{% endif %} · {{ (item.response_time_ms / 1000) | round(1) }} s</dd>

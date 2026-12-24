@@ -77,7 +77,9 @@
     {% for tag in card.tags %}<span class="tag">{{ tag.name }}</span>{% endfor %}
   </summary>
   <dl>
-    <dt>Answer</dt><dd class="pre">{{ card.answer }}</dd>
+    {% if card.has_media %}<dt>Image</dt><dd><img class="card-media" src="/api/cards/{{ card.id }}/media" alt="{{ card.media_alt or 'Card image' }}" loading="lazy"></dd>{% endif %}
+    {% if card.choices %}<dt>Choices</dt><dd><ul>{% for choice in card.choices %}<li>{{ '✓' if choice.correct else '✗' }} {{ choice.text }}</li>{% endfor %}</ul></dd>
+    {% else %}<dt>Answer</dt><dd class="pre">{{ card.answer }}</dd>{% endif %}
     {% if card.details %}<dt>Details</dt><dd class="pre">{{ card.details }}</dd>{% endif %}
     {% if card.context %}<dt>Context</dt><dd class="pre">{{ card.context }}</dd>{% endif %}
     {% if card.expected_time_s %}<dt>Expected time</dt><dd>{{ card.expected_time_s }} s</dd>{% endif %}
@@ -119,10 +121,17 @@
       <h2>Add card</h2>
       <button type="button" class="secondary outlined icon-btn" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#close"></use></svg></button>
     </header>
-    <form method="post" action="/decks/{{ deck.id }}/cards">
+    <form method="post" action="/decks/{{ deck.id }}/cards" enctype="multipart/form-data">
       {{ csrf }}
       <label for="question">Question</label><textarea id="question" name="question" rows="2" required></textarea>
-      <label for="answer">Answer</label><textarea id="answer" name="answer" rows="2" required></textarea>
+      <label for="answer">Answer</label><textarea id="answer" name="answer" rows="2"></textarea>
+      <label for="media-file">Image (PNG, JPEG, WebP, GIF or SVG, up to 10 MB; resized, metadata removed)</label><input id="media-file" name="media_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">
+      <label for="media-alt">Image description</label><input id="media-alt" name="media_alt" placeholder="for screen readers, the judge and the teacher">
+      <label for="choices">Multiple choice (optional)</label><textarea id="choices" name="choices" rows="4" aria-describedby="choices-hint" placeholder="*Paris&#10;Lyon&#10;Marseille"></textarea>
+      <small id="choices-hint" class="hint">One choice per line (2 to 9), with * before each correct one. The answer field is then ignored.</small>
+      <label class="inline"><input id="show-count" name="show_count" type="checkbox"> Say how many to select</label>
+      <label class="inline"><input id="shuffle" name="shuffle" type="checkbox"> Shuffle the choices</label>
+      <label class="inline"><input id="teacher-off" name="teacher_off" type="checkbox"> No teacher on this card</label>
       <label for="details">Details / links for going further</label><textarea id="details" name="details" rows="2"></textarea>
       <label for="context">Teacher context for this card</label><textarea id="context" name="context" rows="2"></textarea>
       <div class="grid-2">
@@ -140,11 +149,19 @@
       <h2>Edit card</h2>
       <button type="button" class="secondary outlined icon-btn" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#close"></use></svg></button>
     </header>
-    <form method="post" action="" id="edit-card-form">
+    <form method="post" action="" id="edit-card-form" enctype="multipart/form-data">
       {{ csrf }}
       <input type="hidden" name="deck_id" value="{{ deck.id }}">
       <label for="edit-question">Question</label><textarea id="edit-question" name="question" rows="2" required></textarea>
-      <label for="edit-answer">Answer</label><textarea id="edit-answer" name="answer" rows="2" required></textarea>
+      <label for="edit-answer">Answer</label><textarea id="edit-answer" name="answer" rows="2"></textarea>
+      <label for="edit-media-file">Image (PNG, JPEG, WebP, GIF or SVG, up to 10 MB; resized, metadata removed)</label><input id="edit-media-file" name="media_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">
+      <label class="inline"><input id="edit-remove-media" name="remove_media" type="checkbox"> Remove the current image</label>
+      <label for="edit-media-alt">Image description</label><input id="edit-media-alt" name="media_alt" placeholder="for screen readers, the judge and the teacher">
+      <label for="edit-choices">Multiple choice (optional)</label><textarea id="edit-choices" name="choices" rows="4" aria-describedby="edit-choices-hint" placeholder="*Paris&#10;Lyon&#10;Marseille"></textarea>
+      <small id="edit-choices-hint" class="hint">One choice per line (2 to 9), with * before each correct one. The answer field is then ignored.</small>
+      <label class="inline"><input id="edit-show-count" name="show_count" type="checkbox"> Say how many to select</label>
+      <label class="inline"><input id="edit-shuffle" name="shuffle" type="checkbox"> Shuffle the choices</label>
+      <label class="inline"><input id="edit-teacher-off" name="teacher_off" type="checkbox"> No teacher on this card</label>
       <label for="edit-details">Details / links for going further</label><textarea id="edit-details" name="details" rows="2"></textarea>
       <label for="edit-context">Teacher context for this card</label><textarea id="edit-context" name="context" rows="2"></textarea>
       <div class="grid-2">

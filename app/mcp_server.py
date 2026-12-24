@@ -13,6 +13,7 @@ from app.schemas import (
     CardCreate,
     CardRead,
     CardUpdate,
+    Choice,
     DeckCreate,
     DeckRead,
     DeckUpdate,
@@ -116,13 +117,29 @@ def create_mcp(
     def create_card(
         deck_id: int,
         question: str,
-        answer: str,
+        answer: str = "",
         details: str = "",
         context: str = "",
         expected_time_s: int | None = None,
         tags: list[str] | None = None,
+        choices: list[Choice] | None = None,
+        show_count: bool = False,
+        shuffle: bool = False,
+        teacher_off: bool = False,
+        media: str = "",
+        media_alt: str = "",
     ) -> dict[str, Any]:
-        """Create a card and initialize its scheduling state."""
+        """Create a card and initialize its scheduling state.
+
+        `choices` (2 to 9, at least one correct) makes a multiple-choice card: it is
+        graded without the AI judge and `answer` is derived from the correct ones.
+        `show_count` tells the learner how many to select; `shuffle` reorders them.
+        `teacher_off` disables explanations for this card.
+        `media` is one image shown with the question, as a data URI
+        `data:image/(png|jpeg|gif|webp|svg+xml);base64,...` (up to 10 MB, SVG 1 MB).
+        It is stored resized to 1600 px as WebP (SVG stays SVG), without metadata;
+        `media_alt` describes it, for screen readers and for the judge and teacher.
+        """
         data = CardCreate(
             deck_id=deck_id,
             question=question,
@@ -131,6 +148,12 @@ def create_mcp(
             context=context,
             expected_time_s=expected_time_s,
             tags=tags or [],
+            choices=choices or [],
+            show_count=show_count,
+            shuffle=shuffle,
+            teacher_off=teacher_off,
+            media=media,
+            media_alt=media_alt,
         )
         with session_factory() as session:
             return CardRead.model_validate(
@@ -139,7 +162,11 @@ def create_mcp(
 
     @mcp.tool
     def update_card(card_id: int, data: CardUpdate) -> dict[str, Any]:
-        """Patch a card; omit fields to leave them unchanged."""
+        """Patch a card; omit fields to leave them unchanged.
+
+        `media` takes the same data URI as `create_card` ("" removes the image);
+        `choices: []` turns the card back into free text and then needs `answer`.
+        """
         with session_factory() as session:
             return CardRead.model_validate(
                 crud.update_card(session, current_user(session), card_id, data)

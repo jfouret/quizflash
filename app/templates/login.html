@@ -9,7 +9,7 @@
     {% if oidc_enabled %}
     <a role="button" href="/auth/oidc/login" hx-boost="false" class="w-full">Sign in with single sign-on</a>
     {% else %}
-    <form method="post" action="/login">
+    <form method="post" action="/login" hx-boost="false">
       <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required autofocus>
       <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
       <button type="submit">Sign in</button>

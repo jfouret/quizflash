@@ -17,6 +17,7 @@ from app.schemas import (
     DueCard,
     ExplainRequest,
     ExplainResponse,
+    SpeakQuestionRequest,
     SpeakTextRequest,
     TranscribeResponse,
 )
@@ -211,7 +212,7 @@ def _rewrite_still_asks(question: str, rewritten: str, answer: str) -> bool:
 
 @router.post("/speak-question")
 def speak_question(
-    payload: ExplainRequest,
+    payload: SpeakQuestionRequest,
     session: SessionDep,
     user: CurrentUser,
     teacher: TeacherDep,
@@ -223,6 +224,13 @@ def speak_question(
     if settings.question_vocal and not _rewrite_still_asks(card.question, text, card.answer):
         logger.info("Dropped a question rewrite that read as its answer")
         text = card.question
+    if card.choices:
+        # Appended after the rewrite, which must never touch or pick among the choices.
+        order = payload.order or list(range(len(card.choices)))
+        if sorted(order) != list(range(len(card.choices))):
+            raise HTTPException(status_code=400, detail="Invalid choice order")
+        spoken = [f"{n}. {card.choices[i]['text']}." for n, i in enumerate(order, 1)]
+        text = "\n".join([text, *spoken])
     return _speak(text, settings.judge_language, tts)
 
 
@@ -337,6 +345,34 @@ def _record_self_fallback(
     return response
 
 
+def _answer_choices(
+    session: SessionDep,
+    user: CurrentUser,
+    payload: AnswerRequest,
+    choices: list[dict[str, Any]],
+    max_level: int,
+) -> AnswerResponse:
+    """Grade a multiple-choice answer here: exact set or nothing, no AI judge."""
+    picked = set(payload.selected)
+    if not picked <= set(range(len(choices))):
+        raise HTTPException(status_code=400, detail="Unknown choice")
+    correct = picked == {i for i, choice in enumerate(choices) if choice["correct"]}
+    rating = max_level if correct else 0
+    if payload.preview:
+        return AnswerResponse(status="pending", mode="choice", rating=rating, is_correct=correct)
+    text = "\n".join(choices[i]["text"] for i in sorted(picked))
+    return _record_answer(
+        session,
+        user,
+        payload.model_copy(update={"answer_text": text}),
+        mode="choice",
+        rating=rating,
+        is_correct=correct,
+        feedback="",
+        judge_model="",
+    )
+
+
 @router.post("/answer", response_model=AnswerResponse)
 def answer(
     request: Request,
@@ -349,6 +385,9 @@ def answer(
     settings = crud.get_settings(session, user)
     mode = deck.eval_mode or settings.eval_mode
     scale = grading.normalize(deck.grading_scale)
+
+    if card.choices:
+        return _answer_choices(session, user, payload, card.choices, scale["max"])
 
     if payload.rating is not None and payload.rating > scale["max"]:
         raise HTTPException(
@@ -378,7 +417,7 @@ def answer(
 
     try:
         result = judge.evaluate(
-            question=card.question,
+            question=card.prompt_text,
             expected_answer=card.answer,
             user_answer=payload.answer_text,
             expected_time_s=card.expected_time_s,
