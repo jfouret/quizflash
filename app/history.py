@@ -17,6 +17,8 @@ def build_item(log: AnswerLog, card: Card, deck: Deck) -> HistoryItem:
         question=card.question,
         has_media=card.has_media,
         media_alt=card.media_alt,
+        has_target=card.has_target,
+        target_alt=card.target_alt,
         answer=card.answer,
         answer_text=log.answer_text,
         input_method=log.input_method,

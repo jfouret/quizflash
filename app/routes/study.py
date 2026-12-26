@@ -9,7 +9,8 @@ from fastapi.responses import StreamingResponse
 from app import crud, grading
 from app.dependencies import CurrentUser, JudgeDep, SessionDep, STTDep, TeacherDep, TTSDep
 from app.judge.base import JudgeError
-from app.models import Settings
+from app.media import mask_hit
+from app.models import Card, Settings
 from app.schemas import (
     AnswerRequest,
     AnswerResponse,
@@ -373,6 +374,36 @@ def _answer_choices(
     )
 
 
+def _answer_click(
+    session: SessionDep, user: CurrentUser, payload: AnswerRequest, card: Card, max_level: int
+) -> AnswerResponse:
+    """Grade a click on the response image here: in a right zone or not, no AI judge."""
+    click = payload.click
+    correct, text = False, ""
+    if click and card.target_classes:
+        # The browser reports the shape: only it knows how the SVG is laid out.
+        correct = bool(set(click.classes) & set(card.target_classes))
+        text = " ".join(click.classes) or "Outside every zone"
+    elif click:
+        _, mask = crud.get_card_target(session, user, payload.card_id)
+        correct = mask_hit(mask, click.x, click.y)
+        side = "Inside" if correct else "Outside"
+        text = f"{side} the zone ({click.x:.0%}, {click.y:.0%})"
+    rating = max_level if correct else 0
+    if payload.preview:
+        return AnswerResponse(status="pending", mode="click", rating=rating, is_correct=correct)
+    return _record_answer(
+        session,
+        user,
+        payload.model_copy(update={"answer_text": text}),
+        mode="click",
+        rating=rating,
+        is_correct=correct,
+        feedback="",
+        judge_model="",
+    )
+
+
 @router.post("/answer", response_model=AnswerResponse)
 def answer(
     request: Request,
@@ -388,6 +419,8 @@ def answer(
 
     if card.choices:
         return _answer_choices(session, user, payload, card.choices, scale["max"])
+    if card.has_target:
+        return _answer_click(session, user, payload, card, scale["max"])
 
     if payload.rating is not None and payload.rating > scale["max"]:
         raise HTTPException(

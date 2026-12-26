@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.grading import DEFAULT_LABELS, DEFAULT_MAX, MAX_MAX
-from app.media import MAX_INPUT_CHARS, clean
+from app.media import MAX_INPUT_CHARS, clean, clean_mask, clean_target
 
 # Bounds on free text: the database is user-writable and LLM calls are billed per token.
 MAX_TEXT = 10_000
@@ -13,7 +13,9 @@ MAX_TAG = 50
 MAX_TAGS = 50
 MAX_CHOICE = 500
 MAX_CHOICES = 9  # one per digit key
+MAX_CLASSES = 50
 TAG = Annotated[str, Field(min_length=1, max_length=MAX_TAG)]
+SvgClass = Annotated[str, Field(pattern=r"^\S+$", max_length=200)]
 
 EvalMode = Literal["ai_preselect", "ai_assess"]
 SchedulerName = Literal["fsrs", "sm2"]
@@ -130,6 +132,14 @@ def _check_media(media: str | None) -> str | None:
     return clean(media) if media else media
 
 
+def _check_target(target: str | None) -> str | None:
+    return clean_target(target) if target else target
+
+
+def _check_mask(mask: str | None) -> str | None:
+    return clean_mask(mask) if mask else mask
+
+
 class CardCreate(BaseModel):
     deck_id: int
     question: str = Field(min_length=1, max_length=MAX_TEXT)
@@ -145,9 +155,16 @@ class CardCreate(BaseModel):
     teacher_off: bool = False
     media: str = Field(default="", max_length=MAX_INPUT_CHARS)
     media_alt: str = Field(default="", max_length=MAX_TEXT)
+    # A response image to click on. Its right zone is a mask (raster) or classes (SVG).
+    target: str = Field(default="", max_length=MAX_INPUT_CHARS)
+    target_mask: str = Field(default="", max_length=MAX_INPUT_CHARS)
+    target_classes: list[SvgClass] = Field(default_factory=list, max_length=MAX_CLASSES)
+    target_alt: str = Field(default="", max_length=MAX_TEXT)
 
     _choices = field_validator("choices")(_check_choices)
     _media = field_validator("media")(_check_media)
+    _target = field_validator("target")(_check_target)
+    _mask = field_validator("target_mask")(_check_mask)
 
     @model_validator(mode="after")
     def _fill_answer(self) -> "CardCreate":
@@ -174,9 +191,17 @@ class CardUpdate(BaseModel):
     # "" removes the image.
     media: str | None = Field(default=None, max_length=MAX_INPUT_CHARS)
     media_alt: str | None = Field(default=None, max_length=MAX_TEXT)
+    # "" removes the response image. A new one drops the stored mask and classes; a mask
+    # or classes sent alone apply to the stored image.
+    target: str | None = Field(default=None, max_length=MAX_INPUT_CHARS)
+    target_mask: str | None = Field(default=None, max_length=MAX_INPUT_CHARS)
+    target_classes: list[SvgClass] | None = Field(default=None, max_length=MAX_CLASSES)
+    target_alt: str | None = Field(default=None, max_length=MAX_TEXT)
 
     _choices = field_validator("choices")(_check_choices)
     _media = field_validator("media")(_check_media)
+    _target = field_validator("target")(_check_target)
+    _mask = field_validator("target_mask")(_check_mask)
 
 
 class CardRead(BaseModel):
@@ -198,6 +223,10 @@ class CardRead(BaseModel):
     # The image itself is served by GET /api/cards/{id}/media.
     has_media: bool
     media_alt: str
+    # The response image and its zones: GET /api/cards/{id}/target and /target/zones.
+    has_target: bool
+    target_alt: str
+    target_classes: list[str]
 
 
 class DueCard(BaseModel):
@@ -251,6 +280,15 @@ class TranscribeResponse(BaseModel):
     audio_duration_ms: int
 
 
+class Click(BaseModel):
+    """Where the learner clicked, in fractions of the image's width and height."""
+
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    # SVG only: classes of the shape under the click and of the groups around it.
+    classes: list[SvgClass] = Field(default_factory=list, max_length=MAX_CLASSES)
+
+
 class AnswerRequest(BaseModel):
     card_id: int
     answer_text: str = Field(default="", max_length=MAX_ANSWER)
@@ -266,6 +304,7 @@ class AnswerRequest(BaseModel):
     is_correct: bool | None = None
     # Multiple-choice cards: indices into the card's choices, in written order.
     selected: list[int] = Field(default_factory=list, max_length=MAX_CHOICES)
+    click: Click | None = None
     judge_feedback: str = Field(default="", max_length=MAX_TEXT)
     judge_model: str = Field(default="", max_length=200)
 
@@ -334,6 +373,8 @@ class HistoryItem(BaseModel):
     question: str
     has_media: bool
     media_alt: str
+    has_target: bool
+    target_alt: str
     answer: str
     answer_text: str
     input_method: str

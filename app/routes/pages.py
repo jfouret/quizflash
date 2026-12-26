@@ -188,8 +188,13 @@ def _card_extras(
     media_alt: Annotated[str, Form()] = "",
     remove_media: Annotated[bool, Form()] = False,
     media_file: Annotated[UploadFile | None, File()] = None,
+    target_classes: Annotated[str, Form()] = "",
+    target_alt: Annotated[str, Form()] = "",
+    remove_target: Annotated[bool, Form()] = False,
+    target_file: Annotated[UploadFile | None, File()] = None,
+    mask_file: Annotated[UploadFile | None, File()] = None,
 ) -> dict[str, Any]:
-    """The choice and image fields of the card forms, as card schema arguments."""
+    """The choice, image and response image fields of the card forms, as card schema arguments."""
     lines = [line.strip() for line in choices.splitlines() if line.strip()]
     extras: dict[str, Any] = {
         "choices": [
@@ -200,14 +205,23 @@ def _card_extras(
         "shuffle": shuffle,
         "teacher_off": teacher_off,
         "media_alt": media_alt,
+        "target_classes": target_classes.split(),
+        "target_alt": target_alt,
     }
-    content = media_file.file.read(MAX_INPUT_BYTES + 1) if media_file else b""
-    if content:
+    for name, upload in (
+        ("media", media_file),
+        ("target", target_file),
+        ("target_mask", mask_file),
+    ):
+        content = upload.file.read(MAX_INPUT_BYTES + 1) if upload else b""
         if len(content) > MAX_INPUT_BYTES:
-            raise ValueError("media exceeds 10 MB")
-        extras["media"] = encode(content)
-    elif remove_media:
-        extras["media"] = ""
+            raise ValueError(f"{name} exceeds 10 MB")
+        if content:
+            extras[name] = encode(content)
+    if remove_media:
+        extras.setdefault("media", "")
+    if remove_target and "target" not in extras:
+        extras.update(target="", target_classes=[])
     return extras
 
 

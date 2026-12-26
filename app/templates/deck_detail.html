@@ -78,6 +78,7 @@
   </summary>
   <dl>
     {% if card.has_media %}<dt>Image</dt><dd><img class="card-media" src="/api/cards/{{ card.id }}/media" alt="{{ card.media_alt or 'Card image' }}" loading="lazy"></dd>{% endif %}
+    {% if card.has_target %}<dt>Response image</dt><dd><img class="card-media" src="/api/cards/{{ card.id }}/target" alt="{{ card.target_alt or 'Response image' }}" loading="lazy">{% if card.target_classes %}Right: {{ card.target_classes | join(', ') }}{% else %}<img class="card-media" src="/api/cards/{{ card.id }}/target/zones" alt="Mask, white where a click is right" loading="lazy">{% endif %}</dd>{% endif %}
     {% if card.choices %}<dt>Choices</dt><dd><ul>{% for choice in card.choices %}<li>{{ '✓' if choice.correct else '✗' }} {{ choice.text }}</li>{% endfor %}</ul></dd>
     {% else %}<dt>Answer</dt><dd class="pre">{{ card.answer }}</dd>{% endif %}
     {% if card.details %}<dt>Details</dt><dd class="pre">{{ card.details }}</dd>{% endif %}
@@ -131,6 +132,14 @@
       <small id="choices-hint" class="hint">One choice per line (2 to 9), with * before each correct one. The answer field is then ignored.</small>
       <label class="inline"><input id="show-count" name="show_count" type="checkbox"> Say how many to select</label>
       <label class="inline"><input id="shuffle" name="shuffle" type="checkbox"> Shuffle the choices</label>
+      <fieldset>
+        <legend>Answer by clicking on an image (optional)</legend>
+        <small class="hint">The learner clicks one place on this image. The answer field above is still required: it names the thing to find.</small>
+        <label for="target-file">Response image (same formats as above)</label><input id="target-file" name="target_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">
+        <label for="mask-file">Mask, for PNG, JPEG, WebP or GIF: black and white, same proportions, white where a click is right</label><input id="mask-file" name="mask_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+        <label for="target-classes">Right classes, for SVG</label><input id="target-classes" name="target_classes" placeholder="separated by spaces" autocapitalize="none" autocomplete="off">
+        <label for="target-alt">Response image description</label><input id="target-alt" name="target_alt" placeholder="without giving the answer away">
+      </fieldset>
       <label class="inline"><input id="teacher-off" name="teacher_off" type="checkbox"> No teacher on this card</label>
       <label for="details">Details / links for going further</label><textarea id="details" name="details" rows="2"></textarea>
       <label for="context">Teacher context for this card</label><textarea id="context" name="context" rows="2"></textarea>
@@ -149,7 +158,7 @@
       <h2>Edit card</h2>
       <button type="button" class="secondary outlined icon-btn" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#close"></use></svg></button>
     </header>
-    <form method="post" action="" id="edit-card-form" enctype="multipart/form-data">
+    <form method="post" action="" hx-boost="false" id="edit-card-form" enctype="multipart/form-data">
       {{ csrf }}
       <input type="hidden" name="deck_id" value="{{ deck.id }}">
       <label for="edit-question">Question</label><textarea id="edit-question" name="question" rows="2" required></textarea>
@@ -161,6 +170,15 @@
       <small id="edit-choices-hint" class="hint">One choice per line (2 to 9), with * before each correct one. The answer field is then ignored.</small>
       <label class="inline"><input id="edit-show-count" name="show_count" type="checkbox"> Say how many to select</label>
       <label class="inline"><input id="edit-shuffle" name="shuffle" type="checkbox"> Shuffle the choices</label>
+      <fieldset>
+        <legend>Answer by clicking on an image (optional)</legend>
+        <small class="hint">The learner clicks one place on this image. The answer field above is still required: it names the thing to find.</small>
+        <label for="edit-target-file">Response image (same formats as above)</label><input id="edit-target-file" name="target_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">
+        <label class="inline"><input id="edit-remove-target" name="remove_target" type="checkbox"> Remove the current response image</label>
+        <label for="edit-mask-file">Mask, for PNG, JPEG, WebP or GIF: black and white, same proportions, white where a click is right</label><input id="edit-mask-file" name="mask_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+        <label for="edit-target-classes">Right classes, for SVG</label><input id="edit-target-classes" name="target_classes" placeholder="separated by spaces" autocapitalize="none" autocomplete="off">
+        <label for="edit-target-alt">Response image description</label><input id="edit-target-alt" name="target_alt" placeholder="without giving the answer away">
+      </fieldset>
       <label class="inline"><input id="edit-teacher-off" name="teacher_off" type="checkbox"> No teacher on this card</label>
       <label for="edit-details">Details / links for going further</label><textarea id="edit-details" name="details" rows="2"></textarea>
       <label for="edit-context">Teacher context for this card</label><textarea id="edit-context" name="context" rows="2"></textarea>

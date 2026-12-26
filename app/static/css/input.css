@@ -462,6 +462,17 @@
   #feedback { font-size: 1rem; }
   .answer-box { padding: 0.75rem 1rem; border-radius: var(--radius-md); background: var(--color-ok-soft); color: var(--color-ok); font-weight: 600; }
   .card-media { display: block; max-width: 100%; max-height: 20rem; margin: 0.6rem auto; border-radius: var(--radius-md); }
+  .target { position: relative; display: block; width: fit-content; max-width: 100%; margin: 0.6rem auto; touch-action: manipulation; user-select: none; }
+  #target-area { cursor: crosshair; }
+  .target[hidden] { display: none; }
+  .target > img { display: block; max-width: 100%; max-height: 70vh; margin: 0; }
+  .target-zones { position: absolute; inset: 0; pointer-events: none; }
+  .target-zones > * { display: block; width: 100%; height: 100%; max-width: none; }
+  .target-zones > img { mix-blend-mode: multiply; opacity: 0.6; }
+  .target-zones svg * { fill: transparent; stroke: none; }
+  .target-zones svg .zone-right { fill: var(--color-ok); fill-opacity: 0.45; stroke: var(--color-ok); }
+  .target-marker { position: absolute; width: 1.5rem; height: 1.5rem; margin: -0.75rem 0 0 -0.75rem; border: 3px solid #fff; border-radius: 50%; background: rgb(179 38 30 / 0.5); box-shadow: 0 0 0 2px #b3261e; pointer-events: none; }
+  .target-marker[hidden] { display: none; }
   .choices { display: grid; gap: 0.4rem; margin: 0.4rem 0 0.8rem; }
   .choice { display: flex; gap: 0.6rem; align-items: center; margin: 0; padding: 0.6rem 0.8rem; border: 1px solid var(--color-line); border-radius: var(--radius-md); cursor: pointer; overflow-wrap: anywhere; }
   .choice input { flex: none; margin: 0; }

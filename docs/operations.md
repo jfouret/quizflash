@@ -50,6 +50,9 @@ Deck fields include `scheduler` (`fsrs` or `sm2`), `scheduler_params`, an option
 | `GET` | `/api/cards/{id}` | Get card |
 | `PATCH` | `/api/cards/{id}` | Update card |
 | `DELETE` | `/api/cards/{id}` | Delete card, state, and logs |
+| `GET` | `/api/cards/{id}/media` | The question image |
+| `GET` | `/api/cards/{id}/target` | The response image of a click card |
+| `GET` | `/api/cards/{id}/target/zones` | Its zones: the mask PNG, or the bare shapes of an SVG |
 
 A card carries `question`, `answer`, optional `details`, optional `expected_time_s`, and tags (many-to-many).
 
@@ -83,6 +86,7 @@ Batch mode is a per-user setting (`batch_enabled`, `batch_size`, default on at 5
 
 - `ai_assess`: the judge result is persisted immediately by default. With `preview: true`, it returns `status: "pending"` without persisting; a second call with `confirmed: true` and the final `rating`/`is_correct` persists it. The study UI uses this preview so the input can be corrected and judged again before saving.
 - `ai_preselect`: the first call returns `status: "pending"` with the AI proposal; a second call with `confirmed: true` and the final `rating`/`is_correct` persists it.
+- Multiple-choice and click cards never reach the judge: the server grades them and saves at once (mode `choice` or `click`), whatever `rating` or `confirmed` say; `preview: true` still grades without saving. Send `selected: [indices]` for choices, or `click: {x, y, classes}` for a click, with `x` and `y` in fractions of the image (0 to 1) and, for an SVG, the classes of the shape clicked. No click is graded wrong.
 - Judge failure: the first call returns `status: "fallback_required"` with a single-use `fallback_token`; a manual rating is then saved as mode `self_fallback`.
 
 ### Stats, history and settings
@@ -137,6 +141,56 @@ Tools:
 - `list_public_decks`, `follow_deck(deck_id)`, `copy_deck(deck_id)`
 
 Example client URL: `http://127.0.0.1:8000/mcp/`.
+
+### Card types through MCP
+
+`create_card` always needs `deck_id` and `question`. What else is sent decides how the card is answered:
+
+| Card | Fields | Graded by |
+|---|---|---|
+| Free text or voice | `answer` | AI judge |
+| Multiple choice | `choices: [{"text", "correct"}]` (`answer` is derived) | Server |
+| Click on an image | `answer`, `target`, and `target_mask` or `target_classes` | Server |
+
+Any card can also have a question image (`media`, `media_alt`). Images are data URIs, `data:image/png;base64,...`: PNG, JPEG, WebP or GIF up to 10 MB, SVG up to 1 MB. They cannot be read back through MCP (`get_card` only returns `has_media` and `has_target`), so an agent should keep its source files.
+
+**Click card on an SVG.** Name the shapes with classes, and list the right ones. This SVG, base64-encoded into `target`:
+
+```xml
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">
+  <rect class="right-atrium" x="10" y="10" width="80" height="80" fill="#69c"/>
+  <rect class="left-atrium" x="110" y="10" width="80" height="80" fill="#c66"/>
+</svg>
+```
+
+```json
+{
+  "deck_id": 1,
+  "question": "Click the right atrium",
+  "answer": "Right atrium",
+  "target": "data:image/svg+xml;base64,...",
+  "target_classes": ["right-atrium"],
+  "target_alt": "Two chambers of the heart, side by side"
+}
+```
+
+- A class may be on a shape or on a `<g>` around it. A click on any listed class is right.
+- The topmost shape with a class wins; unclassed shapes and text let the click through.
+- Give the wrong shapes a class too: the one clicked is kept in the history and given to the teacher.
+- Set a `viewBox`. Shapes placed or hidden by CSS, or drawn with `<use>`, cannot be clicked.
+
+**Click card on a photo.** Send `target` with `target_mask`, a black and white image with the same proportions (any size, PNG is best): white where a click is right, black or transparent elsewhere. A photo is masked as it is seen, after its EXIF rotation.
+
+**Corrections with `update_card`:**
+
+| To | Send in `data` |
+|---|---|
+| Fix a wrong zone | `target_mask` alone (photo) or `target_classes` alone (SVG); it replaces the previous one |
+| Replace the image | `target` with its own mask or classes; the previous ones are dropped |
+| Go back to free text | `target: ""` |
+| Turn a multiple-choice card into a click card | `choices: []`, `answer` and the `target*` fields |
+
+A card that could not be graded is refused with the reason: missing mask or classes, a class no shape has, different proportions, or a mask of a single colour.
 
 ## Study flow (voice)
 

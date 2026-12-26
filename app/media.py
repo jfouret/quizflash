@@ -78,19 +78,24 @@ def clean(uri: str) -> str:
     return encode(data)
 
 
-def _clean_raster(data: bytes) -> bytes:
-    """Re-encode as WebP, which keeps transparency and animation."""
+def _frames(data: bytes) -> tuple[list[Image.Image], int]:
+    """Cleaned frames (a still picture has one) and the animation's loop count."""
     try:
         with Image.open(io.BytesIO(data)) as image:
             if image.width * image.height * getattr(image, "n_frames", 1) > MAX_PIXELS:
                 raise ValueError("media has too many pixels")
             frames = [_clean_frame(frame) for frame in ImageSequence.Iterator(image)]
-            durations = [frame.info.pop("duration", 100) for frame in frames]
-            loop = image.info.get("loop", 1)
+            return frames, image.info.get("loop", 1)
     except ValueError:
         raise
     except Exception as exc:  # Pillow raises many unrelated types on damaged files.
         raise ValueError("media is not a readable image") from exc
+
+
+def _clean_raster(data: bytes) -> bytes:
+    """Re-encode as WebP, which keeps transparency and animation."""
+    frames, loop = _frames(data)
+    durations = [frame.info.pop("duration", 100) for frame in frames]
     for quality in QUALITIES:
         output = io.BytesIO()
         animation = (
@@ -177,3 +182,138 @@ def _keep_tail(parent: ElementTree.Element, child: ElementTree.Element) -> None:
         previous.tail = (previous.tail or "") + tail
     else:
         parent.text = (parent.text or "") + tail
+
+
+# --- Response images ----------------------------------------------------------
+# A card answered by a click. The right zone is the white part of a mask (raster)
+# or the shapes of some classes (SVG).
+
+SVG_SHAPES = ("path", "rect", "circle", "ellipse", "line", "polyline", "polygon")
+SVG_SIDE = 800
+SVG_GEOMETRY = frozenset(
+    "viewBox preserveAspectRatio width height x y x1 y1 x2 y2 cx cy r rx ry d points"
+    " transform fill-rule stroke-width".split()
+)
+
+
+def clean_target(uri: str) -> str:
+    """A response image to store. An SVG also gets a definite size and a viewBox.
+
+    Without a size, a browser may show the picture at zero width; without a viewBox, the
+    zones laid over it would not scale with it.
+    """
+    uri = clean(uri)
+    mime, data = decode(uri)
+    if mime != "image/svg+xml":
+        return uri
+    root = fromstring(data)
+    size = [
+        re.fullmatch(r"\s*(\d*\.?\d+)(?:px)?\s*", root.get(name, ""))
+        for name in ("width", "height")
+    ]
+    box = [float(n) for n in re.findall(r"-?\d*\.?\d+(?:[eE][-+]?\d+)?", root.get("viewBox", ""))]
+    if size[0] and size[1]:
+        width, height = float(size[0][1]), float(size[1][1])
+    elif len(box) == 4:
+        width, height = box[2:]
+    else:
+        raise ValueError("an SVG response image needs a viewBox")
+    if width <= 0 or height <= 0:
+        raise ValueError("an SVG response image cannot be empty")
+    if len(box) != 4:
+        root.set("viewBox", f"0 0 {width:g} {height:g}")
+    # One display size for all, large enough to tap; the page shrinks it when needed.
+    scale = SVG_SIDE / max(width, height)
+    root.set("width", f"{width * scale:g}")
+    root.set("height", f"{height * scale:g}")
+    return encode(ElementTree.tostring(root))
+
+
+def clean_mask(uri: str) -> str:
+    """A black and white PNG: white is the right zone, transparent counts as black."""
+    mime, data = decode(uri)
+    if mime == "image/svg+xml":
+        raise ValueError("target_mask must be a PNG, JPEG, WebP or GIF image")
+    if len(data) > MAX_INPUT_BYTES:
+        raise ValueError("target_mask exceeds 10 MB")
+    frame = _frames(data)[0][0].convert("RGBA")
+    flat = Image.alpha_composite(Image.new("RGBA", frame.size, "black"), frame).convert("L")
+    mask = flat.point(lambda level: 255 if level >= 128 else 0).convert("1")
+    if len(mask.getcolors() or []) < 2:
+        raise ValueError("target_mask needs both white (the right zone) and black")
+    output = io.BytesIO()
+    mask.save(output, "PNG", optimize=True)
+    return encode(output.getvalue())
+
+
+def svg_zones(data: bytes) -> bytes:
+    """The bare shapes of an SVG, safe to put in a page, with classes as `data-zone`.
+
+    Rebuilt from an allowlist: no script, style, link, id or text can come through, and
+    the classes are renamed so that they never meet the application's own stylesheet.
+    """
+    zones = _zone(fromstring(data))
+    # The page stretches the layer over the picture.
+    zones.attrib.pop("width", None)
+    zones.attrib.pop("height", None)
+    return ElementTree.tostring(zones)
+
+
+def _zone(element: ElementTree.Element) -> ElementTree.Element:
+    copy = ElementTree.Element(
+        element.tag, {k: v for k, v in element.attrib.items() if k in SVG_GEOMETRY}
+    )
+    if element.get("class"):
+        copy.set("data-zone", " ".join(element.get("class", "").split()))
+    for child in element:
+        name = child.tag.removeprefix(f"{{{SVG_NS}}}")
+        if child.get("display") == "none" or child.get("visibility") == "hidden":
+            continue
+        if name in SVG_SHAPES or name in ("svg", "g"):
+            zone = _zone(child)
+            if name in SVG_SHAPES or len(zone):  # A group without a shape is no zone.
+                copy.append(zone)
+    return copy
+
+
+def check_target(target: str, mask: str, classes: list[str]) -> None:
+    """Refuse a response image that could not be graded."""
+    if not target:
+        if mask or classes:
+            raise ValueError("target_mask and target_classes need a response image (target)")
+        return
+    mime, data = decode(target)
+    if mime == "image/svg+xml":
+        if mask:
+            raise ValueError("an SVG response image takes target_classes, not target_mask")
+        if not classes:
+            raise ValueError("an SVG response image needs target_classes")
+        drawn = fromstring(svg_zones(data)).iter()
+        missing = set(classes).difference(*(node.get("data-zone", "").split() for node in drawn))
+        if missing:
+            raise ValueError(f"no shape of the SVG has the class {', '.join(sorted(missing))}")
+        return
+    if classes:
+        raise ValueError("target_classes are for SVG; this response image takes target_mask")
+    if not mask:
+        raise ValueError("this response image needs a target_mask")
+    with Image.open(io.BytesIO(data)) as image, Image.open(io.BytesIO(decode(mask)[1])) as zone:
+        ratio = (image.width * zone.height) / (image.height * zone.width)
+    if not 0.99 <= ratio <= 1.01:
+        raise ValueError("target_mask must have the same proportions as the response image")
+
+
+def zones(target: str, mask: str) -> tuple[str, bytes]:
+    """MIME type and bytes of what shows the zones: the mask, or the shapes of an SVG."""
+    if mask:
+        return decode(mask)
+    mime, data = decode(target)
+    return mime, svg_zones(data)
+
+
+def mask_hit(mask: str, x: float, y: float) -> bool:
+    """Whether a point, in fractions of the width and height, is in the white part."""
+    with Image.open(io.BytesIO(decode(mask)[1])) as zone:
+        column = min(int(x * zone.width), zone.width - 1)
+        row = min(int(y * zone.height), zone.height - 1)
+        return bool(zone.getpixel((column, row)))

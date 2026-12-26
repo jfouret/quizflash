@@ -32,7 +32,7 @@
   }
 
   // Bound to the inputs, not the document: boosted navigation runs this file again.
-  document.querySelectorAll('input[name="media_file"]').forEach(function (input) {
+  document.querySelectorAll('input[name="media_file"], input[name="target_file"]').forEach(function (input) {
     input.addEventListener('change', function () {
       var submit = input.form.querySelector('button[type="submit"]');
       submit.disabled = true;
@@ -59,6 +59,8 @@
     tags: document.getElementById('edit-tags'),
     choices: document.getElementById('edit-choices'),
     alt: document.getElementById('edit-media-alt'),
+    targetClasses: document.getElementById('edit-target-classes'),
+    targetAlt: document.getElementById('edit-target-alt'),
     showCount: document.getElementById('edit-show-count'),
     shuffle: document.getElementById('edit-shuffle'),
     teacherOff: document.getElementById('edit-teacher-off')
@@ -82,6 +84,8 @@
           return (choice.correct ? '*' : '') + choice.text;
         }).join('\n');
         fields.alt.value = card.media_alt;
+        fields.targetClasses.value = card.target_classes.join(' ');
+        fields.targetAlt.value = card.target_alt;
         fields.showCount.checked = card.show_count;
         fields.shuffle.checked = card.shuffle;
         fields.teacherOff.checked = card.teacher_off;
