@@ -7,6 +7,7 @@ from sqlmodel.sql.expression import SelectOfScalar
 
 from app import grading
 from app.agents import AGENT_STEPS, DEFAULT_AGENT_CONFIGS, AgentStep
+from app.media import check_target
 from app.models import (
     AgentConfig,
     AnswerLog,
@@ -17,6 +18,7 @@ from app.models import (
     CardMedia,
     CardState,
     CardTag,
+    CardTarget,
     Deck,
     DeckFollow,
     Settings,
@@ -177,6 +179,7 @@ def _delete_card(session: Session, card: Card) -> None:
     session.exec(delete(CardTag).where(col(CardTag.card_id) == card.id))
     session.exec(delete(CardState).where(col(CardState.card_id) == card.id))
     session.exec(delete(CardMedia).where(col(CardMedia.card_id) == card.id))
+    session.exec(delete(CardTarget).where(col(CardTarget.card_id) == card.id))
     session.flush()
     session.delete(card)
 
@@ -265,9 +268,12 @@ def copy_deck(session: Session, user: User, deck_id: int) -> Deck:
                 shuffle=card.shuffle,
                 teacher_off=card.teacher_off,
                 media_alt=card.media_alt,
+                target_alt=card.target_alt,
             ),
         )
         _set_media(session, twin, _media_of(session, card))
+        twin.target_classes = card.target_classes or []
+        _set_target(session, twin, *_target_of(session, card))
     session.commit()
     session.refresh(copy)
     return copy
@@ -301,6 +307,31 @@ def _set_media(session: Session, card: Card, media: str) -> None:
     if media and card.id is not None:
         session.add(CardMedia(card_id=card.id, data=media))
     card.has_media = bool(media)
+
+
+def _target_of(session: Session, card: Card) -> tuple[str, str]:
+    """The response image and its mask, empty when there is none."""
+    row = session.get(CardTarget, card.id) if card.has_target else None
+    return (row.data, row.mask) if row else ("", "")
+
+
+def _set_target(session: Session, card: Card, target: str, mask: str) -> None:
+    """Store the response image once it is known to be gradable with the card's classes."""
+    if target and card.choices:
+        raise ValueError("a card has either choices or a response image, not both")
+    check_target(target, mask, card.target_classes or [])
+    session.exec(delete(CardTarget).where(col(CardTarget.card_id) == card.id))
+    if target and card.id is not None:
+        session.add(CardTarget(card_id=card.id, data=target, mask=mask))
+    card.has_target = bool(target)
+
+
+def get_card_target(session: Session, user: User, card_id: int) -> tuple[str, str]:
+    """The response image and its mask, for whoever can read the card."""
+    target, mask = _target_of(session, get_card(session, user, card_id))
+    if not target:
+        raise NotFoundError(f"Card {card_id} has no response image")
+    return target, mask
 
 
 def get_card_media(session: Session, user: User, card_id: int) -> str:
@@ -355,7 +386,8 @@ def _new_state(user_id: int, card_id: int, scheduler_name: str) -> CardState:
 
 
 def _add_card(session: Session, user: User, deck: Deck, data: CardCreate) -> Card:
-    card = Card(**data.model_dump(exclude={"tags", "media"}), has_media=bool(data.media))
+    exclude = {"tags", "media", "target", "target_mask"}
+    card = Card(**data.model_dump(exclude=exclude), has_media=bool(data.media))
     card.tags = _tags_by_name(session, uid(user), data.tags)
     session.add(card)
     session.flush()
@@ -363,6 +395,7 @@ def _add_card(session: Session, user: User, deck: Deck, data: CardCreate) -> Car
         raise RuntimeError("Card ID was not generated")
     if data.media:
         session.add(CardMedia(card_id=card.id, data=data.media))
+    _set_target(session, card, data.target, data.target_mask)
     session.add(_new_state(uid(user), card.id, deck.scheduler))
     return card
 
@@ -390,6 +423,10 @@ def update_card(session: Session, user: User, card_id: int, data: CardUpdate) ->
         "teacher_off",
         "media",
         "media_alt",
+        "target",
+        "target_mask",
+        "target_classes",
+        "target_alt",
     ):
         if field in values and values[field] is None:
             raise ValueError(f"{field} cannot be null")
@@ -404,8 +441,17 @@ def update_card(session: Session, user: User, card_id: int, data: CardUpdate) ->
         _set_media(session, card, values.pop("media"))
     if card.choices and values.get("choices") == [] and "answer" not in values:
         raise ValueError("answer is required when the choices are removed")
+    regrade = values.keys() & {"target", "target_mask", "target_classes", "choices"}
+    target, mask = _target_of(session, card)
+    if "target" in values:
+        # A mask or classes drawn for the previous image must never grade the new one.
+        target, mask = values.pop("target"), ""
+        values.setdefault("target_classes", [])
+    mask = values.pop("target_mask", mask)
     for key, value in values.items():
         setattr(card, key, value)
+    if regrade:
+        _set_target(session, card, target, mask)
     if card.choices:
         card.answer = "\n".join(c["text"] for c in card.choices if c["correct"])
     session.add(card)

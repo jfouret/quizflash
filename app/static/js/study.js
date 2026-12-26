@@ -83,6 +83,9 @@
   var choicesEl = document.getElementById('choices');
   var choicesLegendEl = document.getElementById('choices-legend');
   var choiceListEl = document.getElementById('choice-list');
+  var targetEl = document.getElementById('target');
+  var targetAreaEl = document.getElementById('target-area');
+  var reviewTargetEl = document.getElementById('review-target');
   var answerLabelEl = document.getElementById('answer-label');
 
   // Autofocus is for whoever types on a physical keyboard. On a touch device the
@@ -100,11 +103,20 @@
   );
 
   function focusAnswer() {
-    if (!touchInput && !choiceCard()) answerInput.focus();
+    if (!touchInput && !autoGraded()) answerInput.focus();
   }
 
   function choiceCard() {
     return Boolean(current && current.card.choices.length);
+  }
+
+  function clickCard() {
+    return Boolean(current && current.card.has_target);
+  }
+
+  // Graded by the server at once: no text, no voice, no judge.
+  function autoGraded() {
+    return choiceCard() || clickCard();
   }
 
   // Drawn once per presentation, so the screen and the spoken question agree.
@@ -137,16 +149,122 @@
     img.src = '/api/cards/' + card.id + '/media';
   }
 
-  // The question, its image, and either the choices or the text and voice inputs.
+  // Where the learner clicked, in fractions of the image; null until then.
+  var clickPoint = null;
+
+  function placeMarker(area, point) {
+    var marker = area.querySelector('.target-marker');
+    marker.hidden = !point;
+    if (!point) return;
+    marker.style.left = point.x * 100 + '%';
+    marker.style.top = point.y * 100 + '%';
+  }
+
+  function zoneClasses(shape) {
+    var classes = [];
+    for (var node = shape; node && node.dataset && node.namespaceURI === shape.namespaceURI; node = node.parentNode) {
+      if (node.dataset.zone) classes = classes.concat(node.dataset.zone.split(' '));
+    }
+    return classes;
+  }
+
+  function targetShapes(area) {
+    return Array.prototype.slice.call(area.querySelectorAll('.target-zones svg *')).filter(function (node) {
+      return Boolean(node.isPointInFill);
+    });
+  }
+
+  // Classes of the topmost named shape under a point. Read from the geometry, so it
+  // works for the keyboard and when the image is scrolled out of view.
+  function classesAt(area, point) {
+    var box = area.querySelector('.target-zones').getBoundingClientRect();
+    var shapes = targetShapes(area).reverse();
+    for (var i = 0; i < shapes.length; i++) {
+      var classes = zoneClasses(shapes[i]);
+      var matrix = shapes[i].getScreenCTM();
+      if (!classes.length || !matrix) continue;
+      var spot = shapes[i].ownerSVGElement.createSVGPoint();
+      spot.x = box.left + point.x * box.width;
+      spot.y = box.top + point.y * box.height;
+      try {
+        spot = spot.matrixTransform(matrix.inverse());
+      } catch (error) {
+        continue; // A shape scaled to nothing has no inverse.
+      }
+      if (shapes[i].isPointInFill(spot) || shapes[i].isPointInStroke(spot)) {
+        return classes.slice(0, 50);
+      }
+    }
+    return [];
+  }
+
+  // The response image. The zones of an SVG are loaded with it, invisible, to know what
+  // is clicked; `reveal` shows the right ones, and is only for the review.
+  async function showTarget(area, card, point, reveal) {
+    var img = area.querySelector('img');
+    var zonesEl = area.querySelector('.target-zones');
+    var url = '/api/cards/' + card.id + '/target';
+    var drawing = {};
+    area.drawing = drawing;
+    area.ready = false;
+    zonesEl.textContent = '';
+    placeMarker(area, null);
+    if (!card.has_target) {
+      img.removeAttribute('src');
+      return;
+    }
+    img.alt = card.target_alt || 'Response image';
+    img.src = url;
+    placeMarker(area, point);
+    if (!card.target_classes.length) {
+      if (reveal) {
+        var mask = document.createElement('img');
+        mask.alt = '';
+        mask.src = url + '/zones';
+        zonesEl.appendChild(mask);
+      }
+      area.ready = true;
+      return;
+    }
+    try {
+      var response = await fetch(url + '/zones', {credentials: 'same-origin'});
+      if (!response.ok) throw new Error('zones');
+      var parsed = new DOMParser().parseFromString(await response.text(), 'image/svg+xml');
+      if (area.drawing !== drawing) return; // Another card took the place meanwhile.
+      zonesEl.appendChild(document.importNode(parsed.documentElement, true));
+    } catch (error) {
+      if (area.drawing === drawing) setStatus('Could not load the response image.', true);
+      return;
+    }
+    if (reveal) {
+      targetShapes(area).forEach(function (shape) {
+        var right = zoneClasses(shape).some(function (name) { return card.target_classes.indexOf(name) >= 0; });
+        if (right) shape.classList.add('zone-right');
+      });
+    }
+    area.ready = true;
+  }
+
+  function setClick(x, y) {
+    if (!targetAreaEl.ready || submitButton.disabled) return;
+    clickPoint = {x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y))};
+    placeMarker(targetAreaEl, clickPoint);
+  }
+
+  // The question, its image, and either the choices, the response image or the text and voice inputs.
   function renderQuestion() {
     var card = current.card;
     var choice = choiceCard();
+    var untyped = autoGraded();
     questionEl.textContent = card.question;
     showMedia(cardMediaEl, card);
-    answerLabelEl.hidden = choice;
-    answerInput.hidden = choice;
-    recordButton.hidden = choice || !voiceAllowed;
-    textModeButton.hidden = choice || !voiceAllowed;
+    answerLabelEl.hidden = untyped;
+    answerInput.hidden = untyped;
+    recordButton.hidden = untyped || !voiceAllowed;
+    textModeButton.hidden = untyped || !voiceAllowed;
+    clickPoint = null;
+    targetEl.hidden = !card.has_target;
+    void showTarget(targetAreaEl, card, null, false);
     choicesEl.hidden = !choice;
     choiceListEl.textContent = '';
     if (!choice) return;
@@ -165,9 +283,11 @@
     }).sort(function (a, b) { return a - b; });
   }
 
-  function showReviewQuestion(card) {
+  function showReviewQuestion(card, payload) {
     reviewQuestionEl.textContent = card.question;
     showMedia(reviewMediaEl, card);
+    reviewTargetEl.hidden = !card.has_target;
+    void showTarget(reviewTargetEl, card, payload && payload.click, true);
   }
 
   var current = null;
@@ -1134,6 +1254,13 @@
         return current.card.choices[index].text;
       }).join('\n');
     }
+    if (clickCard()) {
+      payload.click = clickPoint && Object.assign({classes: classesAt(targetAreaEl, clickPoint)}, clickPoint);
+      payload.answer_text = !clickPoint ? ''
+        : !current.card.target_classes.length
+          ? 'Clicked at ' + Math.round(clickPoint.x * 100) + '%, ' + Math.round(clickPoint.y * 100) + '%'
+          : payload.click.classes.join(' ') || 'Outside every zone';
+    }
     return payload;
   }
 
@@ -1153,7 +1280,7 @@
   }
 
   function showCardContext() {
-    showReviewQuestion(current.card);
+    showReviewQuestion(current.card, lastPayload);
     expectedAnswerEl.textContent = current.card.answer;
     detailsEl.textContent = current.card.details;
     detailsWrap.hidden = !current.card.details;
@@ -1400,7 +1527,7 @@
     showFeedback(result);
     showTeacher();
     judgeInfoEl.textContent = result.mode === 'self_fallback' ? 'Self fallback (judge failed)'
-      : result.mode === 'choice' ? 'Auto-graded' : 'Judge: ' + result.judge_model;
+      : result.mode === 'choice' || result.mode === 'click' ? 'Auto-graded' : 'Judge: ' + result.judge_model;
     setVerdict('rating ', result.rating, result.is_correct);
     finalRatingEl.textContent += ' · next due ' + formatDate(result.due);
     ratingControls.hidden = true;
@@ -1419,8 +1546,8 @@
     submitButton.disabled = true;
     recordButton.disabled = true;
     nextButton.disabled = true;
-    // A choice card is graded by the server and saved at once: nothing to confirm.
-    lastPayload = Object.assign(makePayload(), {preview: !choiceCard()});
+    // A choice or click card is graded by the server and saved at once: nothing to confirm.
+    lastPayload = Object.assign(makePayload(), {preview: !autoGraded()});
     setStatus('Judging answer…');
     try {
       var result = await api('/api/study/answer', {
@@ -1571,7 +1698,7 @@
     studyEl.hidden = false;
     startedAt = Date.now();
     updateBatchProgress();
-    setStatus('Card ' + (index + 1) + ' of ' + batch.records.length + (choiceCard() ? '. Choose your answer.' : '. Record or type your answer.'));
+    setStatus('Card ' + (index + 1) + ' of ' + batch.records.length + (choiceCard() ? '. Choose your answer.' : clickCard() ? '. Click the right place.' : '. Record or type your answer.'));
     studyEl.classList.add('batch-in');
     setTimeout(function () { studyEl.classList.remove('batch-in'); }, 320);
     focusAnswer();
@@ -1731,7 +1858,7 @@
 
   function showPendingReview(record, index) {
     currentLogId = null;
-    showReviewQuestion(record.card.card);
+    showReviewQuestion(record.card.card, record.payload);
     renderYourAnswer(answerText(record.payload), null);
     expectedAnswerEl.textContent = record.card.card.answer;
     detailsEl.textContent = record.card.card.details;
@@ -1785,7 +1912,7 @@
   }
 
   function renderReviewJudgeInfo(record) {
-    if (record.card.card.choices.length && !record.error) {
+    if ((record.card.card.choices.length || record.card.card.has_target) && !record.error) {
       judgeInfoEl.textContent = 'Auto-graded';
       return;
     }
@@ -1834,7 +1961,7 @@
     detailsEl.textContent = record.card.card.details;
     detailsWrap.hidden = !record.card.card.details;
     currentLogId = record.saved ? record.saved.log_id : null;
-    showReviewQuestion(record.card.card);
+    showReviewQuestion(record.card.card, record.payload);
     var judgment = record.saved ? record.saved.is_correct
       : (record.preview ? record.preview.is_correct : null);
     renderYourAnswer(answerText(record.payload), judgment);
@@ -1993,7 +2120,7 @@
       toggleRecording();
       return;
     }
-    var empty = choiceCard() ? !selectedChoices().length : !answerInput.value.trim();
+    var empty = choiceCard() ? !selectedChoices().length : clickCard() ? !clickPoint : !answerInput.value.trim();
     if (empty && !window.confirm('Submit an empty answer? It is saved as wrong.')) {
       return;
     }
@@ -2033,7 +2160,7 @@
   }
 
   async function startRecording() {
-    if (startingRecording || recorder || !current || studyEl.hidden || choiceCard()) return;
+    if (startingRecording || recorder || !current || studyEl.hidden || autoGraded()) return;
     // The microphone scope ends with the answer phase: nothing records in a review.
     if (inReviewPhase()) return;
     if (!navigator.mediaDevices || !window.MediaRecorder) {
@@ -2217,6 +2344,19 @@
       event.target.checked = false;
       setStatus('Select only ' + correctCount(card) + '.');
     }
+  });
+  targetAreaEl.addEventListener('click', function (event) {
+    var box = targetAreaEl.getBoundingClientRect();
+    setClick((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
+  });
+  targetAreaEl.addEventListener('keydown', function (event) {
+    var move = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[event.key];
+    if (!move || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    var step = event.shiftKey ? 0.1 : 0.01;
+    // The first arrow only shows the marker, at the centre.
+    if (clickPoint) setClick(clickPoint.x + move[0] * step, clickPoint.y + move[1] * step);
+    else setClick(0.5, 0.5);
   });
   document.addEventListener('keydown', onKeydown);
   startButton.addEventListener('click', showReady);

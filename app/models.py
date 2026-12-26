@@ -101,6 +101,11 @@ class Card(SQLModel, table=True):
     teacher_off: bool = False
     has_media: bool = False
     media_alt: str = ""
+    # A card answered by a click: the image and its mask are in CardTarget.
+    has_target: bool = False
+    target_alt: str = ""
+    # Classes of the right shapes, for an SVG; a raster has a mask instead.
+    target_classes: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=utc_now)
     tags: list[Tag] = Relationship(link_model=CardTag)
 
@@ -110,6 +115,9 @@ class Card(SQLModel, table=True):
         parts = [self.question]
         if self.has_media and self.media_alt:
             parts.append(f"Image on the card: {self.media_alt}")
+        if self.has_target:
+            image = f": {self.target_alt}" if self.target_alt else ""
+            parts.append(f"The learner answers by clicking a place on an image{image}")
         if self.choices:
             parts.append("Choices:\n" + "\n".join(f"- {c['text']}" for c in self.choices))
         return "\n\n".join(parts)
@@ -120,6 +128,15 @@ class CardMedia(SQLModel, table=True):
 
     card_id: int = Field(foreign_key="card.id", primary_key=True)
     data: str = Field(sa_column=Column(Text, nullable=False))
+
+
+class CardTarget(SQLModel, table=True):
+    """The response image of a click card, kept out of `card` like CardMedia."""
+
+    card_id: int = Field(foreign_key="card.id", primary_key=True)
+    data: str = Field(sa_column=Column(Text, nullable=False))
+    # Black and white PNG, white where a click is right; empty for an SVG.
+    mask: str = Field(default="", sa_column=Column(Text, nullable=False))
 
 
 class CardState(SQLModel, table=True):

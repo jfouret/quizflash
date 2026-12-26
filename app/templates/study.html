@@ -86,6 +86,10 @@
   <img id="card-media" class="card-media" alt="" hidden>
   <div id="card-tags" class="card-tags" hidden></div>
   <fieldset id="choices" hidden><legend id="choices-legend"></legend><div id="choice-list" class="choices"></div></fieldset>
+  <fieldset id="target" hidden><legend>Click or tap the right place</legend>
+    <div id="target-area" class="target" tabindex="0" role="application" aria-describedby="target-hint"><img alt="" draggable="false"><div class="target-zones" aria-hidden="true"></div><span class="target-marker" aria-hidden="true" hidden></span></div>
+    <small id="target-hint" class="hint">Click again to move the marker. Keyboard: arrows move it, Shift for bigger steps, Enter submits.</small>
+  </fieldset>
   <label id="answer-label" for="answer-input">Your answer</label>
   <textarea id="answer-input" rows="3" placeholder="Type your answer{{ ' or record it' if voice_allowed }}…"></textarea>
   <div class="study-actions">
@@ -106,6 +110,7 @@
     <button id="speak-review-question" type="button" class="sm secondary outlined icon-btn" data-icon="play" data-active-icon="pause" data-label="Play the question" data-active-label="Pause the question" aria-label="Play the question" title="Play the question" {% if not settings.tts_enabled %}hidden{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#play"></use></svg></button>
   </div>
   <img id="review-media" class="card-media" alt="" hidden>
+  <div id="review-target" class="target" hidden><img alt="" draggable="false"><div class="target-zones" aria-hidden="true"></div><span class="target-marker" aria-hidden="true" hidden></span></div>
   <p id="final-rating" class="verdict" role="status"></p>
   <div id="feedback" class="md"></div>
   <p id="judge-info" class="muted"></p>

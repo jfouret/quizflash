@@ -2,7 +2,7 @@ from fastapi import APIRouter, Response, status
 
 from app import crud
 from app.dependencies import CurrentUser, SessionDep
-from app.media import decode
+from app.media import decode, zones
 from app.schemas import CardCreate, CardRead, CardUpdate
 
 router = APIRouter(prefix="/api/cards", tags=["cards"])
@@ -27,7 +27,21 @@ def get_card(card_id: int, session: SessionDep, user: CurrentUser) -> CardRead:
 
 @router.get("/{card_id}/media")
 def card_media(card_id: int, session: SessionDep, user: CurrentUser) -> Response:
-    mime, data = decode(crud.get_card_media(session, user, card_id))
+    return _image(*decode(crud.get_card_media(session, user, card_id)))
+
+
+@router.get("/{card_id}/target")
+def card_target(card_id: int, session: SessionDep, user: CurrentUser) -> Response:
+    return _image(*decode(crud.get_card_target(session, user, card_id)[0]))
+
+
+@router.get("/{card_id}/target/zones")
+def card_target_zones(card_id: int, session: SessionDep, user: CurrentUser) -> Response:
+    """The mask of a raster response image, or the bare shapes of an SVG one."""
+    return _image(*zones(*crud.get_card_target(session, user, card_id)))
+
+
+def _image(mime: str, data: bytes) -> Response:
     # An SVG opened as a page is a document: sandbox it so nothing in it can run.
     policy = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
     return Response(data, media_type=mime, headers={"Content-Security-Policy": policy})

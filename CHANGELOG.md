@@ -4,6 +4,24 @@ All notable changes to QuizDeck are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.17.0] - 2026-12-26
+
+### Added
+
+- **Answer by clicking on an image.** A card can have a response image, separate from its
+  question image, on which the learner clicks or taps one place (or moves the marker with the
+  arrow keys). Graded on the server without the AI judge; the review shows the right zone.
+  - PNG, JPEG, WebP, GIF: the right zone is the white part of a black and white mask with the
+    same proportions.
+  - SVG: the right zones are named by class, and the class clicked is kept in the history.
+  - Set from the web form, the API or MCP (`target`, `target_mask`, `target_classes`,
+    `target_alt`). A mask or classes sent alone correct the stored image's zone.
+
+### Fixed
+
+- Saving the edit-card form works again: it was sent to the deck's URL and failed with an
+  error 405.
+
 ## [0.16.0] - 2026-12-24
 
 ### Added
